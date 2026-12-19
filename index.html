@@ -628,6 +628,26 @@ const miniSw = document.getElementById('miniSw');
 const miniTime = document.getElementById('miniSwTime');
 let clockMode = null; // wird unten gesetzt
 
+// ---------- Uhren-Zustand speichern (laufen weiter, auch wenn die App geschlossen wird) ----------
+// Gespeichert werden Startzeitpunkte, beim Öffnen wird weitergerechnet.
+function saveClocks() {
+  try {
+    localStorage.setItem('turnhalle.clocks', JSON.stringify({ swElapsed, swSince, tLeftMs, tEnd }));
+  } catch {}
+}
+function restoreClocks() {
+  let c = null;
+  try { c = JSON.parse(localStorage.getItem('turnhalle.clocks') || 'null'); } catch {}
+  if (!c) return;
+  swElapsed = +c.swElapsed || 0; swSince = c.swSince || null;
+  if (swSince) { swStart.textContent = 'Pause'; swTick(); }
+  else { swStart.textContent = swElapsed ? 'Weiter' : 'Start'; swShow(); }
+  if (c.tEnd) {
+    if (c.tEnd > Date.now()) { tEnd = c.tEnd; tStart.textContent = 'Pause'; tTick(); }
+    else { tEnd = null; tLeftMs = 0; tDisp.classList.add('alarm'); tShow(); saveClocks(); } // während geschlossen abgelaufen
+  } else if (c.tLeftMs != null) { tLeftMs = Math.min(+c.tLeftMs, tTotal * 1000); tShow(); }
+}
+
 // ---------- Timer ----------
 const tDisp = document.getElementById('timerDisplay');
 const tStart = document.getElementById('timerStart');
@@ -636,19 +656,19 @@ let tTotal = +ls.get('turnhalle.timer', 60);
 let tLeftMs = tTotal * 1000, tEnd = null, tRAF;
 
 function tShow() { tDisp.textContent = fmt(Math.ceil(tLeftMs / 1000)); presetBtns.forEach(b => b.classList.toggle('sel', +b.dataset.sec === tTotal)); miniShow?.(); }
-function tSet(sec) { tStop(); tTotal = Math.max(5, Math.min(3600, sec)); ls.set('turnhalle.timer', tTotal); tLeftMs = tTotal * 1000; tDisp.classList.remove('alarm'); tShow(); }
+function tSet(sec) { tStop(); tTotal = Math.max(5, Math.min(3600, sec)); ls.set('turnhalle.timer', tTotal); tLeftMs = tTotal * 1000; tDisp.classList.remove('alarm'); tShow(); saveClocks(); }
 function tTick() {
   tLeftMs = Math.max(0, tEnd - Date.now()); tShow();
   if (tLeftMs === 0) { tStop(); tDisp.classList.add('alarm'); beep(); return; }
   tRAF = requestAnimationFrame(tTick);
 }
-function tStop() { cancelAnimationFrame(tRAF); tEnd = null; tStart.textContent = 'Start'; miniShow?.(); }
+function tStop() { cancelAnimationFrame(tRAF); tEnd = null; tStart.textContent = 'Start'; miniShow?.(); saveClocks(); }
 function tToggle() {
   unlockAudio();
   if (tEnd) { tLeftMs = Math.max(0, tEnd - Date.now()); tStop(); return; } // Pause
   if (tLeftMs === 0) tLeftMs = tTotal * 1000;
   tDisp.classList.remove('alarm');
-  tEnd = Date.now() + tLeftMs; tStart.textContent = 'Pause'; tTick();
+  tEnd = Date.now() + tLeftMs; tStart.textContent = 'Pause'; tTick(); saveClocks();
 }
 tStart.addEventListener('click', tToggle);
 document.getElementById('timerReset').addEventListener('click', () => tSet(tTotal));
@@ -669,6 +689,7 @@ function swTick() { swShow(); swRAF = requestAnimationFrame(swTick); }
 function swToggle() {
   if (swSince) { swElapsed += Date.now() - swSince; swSince = null; cancelAnimationFrame(swRAF); swStart.textContent = 'Weiter'; swShow(); }
   else { swSince = Date.now(); swStart.textContent = 'Pause'; swTick(); }
+  saveClocks();
 }
 swStart.addEventListener('click', swToggle);
 
@@ -697,8 +718,9 @@ function setClockMode(m) {
 document.querySelectorAll('.mode-switch button').forEach(b => b.addEventListener('click', () => setClockMode(b.dataset.mode)));
 miniSw.addEventListener('click', () => clockMode === 'sw' ? swToggle() : tToggle());
 { let m = 'sw'; try { m = localStorage.getItem('turnhalle.clock') || 'sw'; } catch {} setClockMode(m); }
+restoreClocks();
 document.getElementById('swReset').addEventListener('click', () => {
-  cancelAnimationFrame(swRAF); swSince = null; swElapsed = 0; swStart.textContent = 'Start'; swShow();
+  cancelAnimationFrame(swRAF); swSince = null; swElapsed = 0; swStart.textContent = 'Start'; swShow(); saveClocks();
 });
 
 // ---------- Hell / Dunkel ----------
