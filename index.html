@@ -195,6 +195,7 @@ body.drag-lock .pager { overflow-x: hidden; }
 .chip.up-hint { background: transparent; color: var(--red); padding-left: 2px; }
 .range-hint { font-size: 12px; color: var(--muted); align-self: center; line-height: 1.3; }
 .range-ico { width: 14px; height: 14px; margin-left: 5px; vertical-align: -2px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; opacity: .65; }
+.big.final { color: var(--red); }
 
 @media (prefers-reduced-motion: reduce) { .pager { scroll-behavior: auto; } .ex { transition: none; } }
 
@@ -621,6 +622,17 @@ function beep() {
   }
   navigator.vibrate?.([300, 150, 300, 150, 300]);
 }
+// Leises Sekunden-Ticken + kurze Vibration für die letzten 5 Sekunden
+function tick(last) {
+  if (audioCtx) {
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain(), t = audioCtx.currentTime;
+    o.type = 'triangle'; o.frequency.value = last ? 1500 : 1100;
+    o.connect(g); g.connect(audioCtx.destination);
+    g.gain.setValueAtTime(0.12, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+    o.start(t); o.stop(t + 0.06);
+  }
+  navigator.vibrate?.(last ? 60 : 35);
+}
 const fmtH = sec => `${Math.floor(sec / 3600)}:${String(Math.floor(sec / 60) % 60).padStart(2, '0')}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
 const fmt = sec => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
 
@@ -653,13 +665,16 @@ const tDisp = document.getElementById('timerDisplay');
 const tStart = document.getElementById('timerStart');
 const presetBtns = [...document.querySelectorAll('.presets button')];
 let tTotal = +ls.get('turnhalle.timer', 60);
-let tLeftMs = tTotal * 1000, tEnd = null, tRAF;
+let tLeftMs = tTotal * 1000, tEnd = null, tRAF, tLastTick = 0;
 
 function tShow() { tDisp.textContent = fmt(Math.ceil(tLeftMs / 1000)); presetBtns.forEach(b => b.classList.toggle('sel', +b.dataset.sec === tTotal)); miniShow?.(); }
-function tSet(sec) { tStop(); tTotal = Math.max(5, Math.min(3600, sec)); ls.set('turnhalle.timer', tTotal); tLeftMs = tTotal * 1000; tDisp.classList.remove('alarm'); tShow(); saveClocks(); }
+function tSet(sec) { tStop(); tTotal = Math.max(5, Math.min(3600, sec)); ls.set('turnhalle.timer', tTotal); tLeftMs = tTotal * 1000; tDisp.classList.remove('alarm', 'final'); tShow(); saveClocks(); }
 function tTick() {
   tLeftMs = Math.max(0, tEnd - Date.now()); tShow();
-  if (tLeftMs === 0) { tStop(); tDisp.classList.add('alarm'); beep(); return; }
+  const secLeft = Math.ceil(tLeftMs / 1000);
+  tDisp.classList.toggle('final', secLeft > 0 && secLeft <= 5);
+  if (secLeft > 0 && secLeft <= 5 && secLeft !== tLastTick) { tLastTick = secLeft; tick(secLeft === 1); tDisp.animate([{ transform: 'scale(1.08)' }, { transform: 'none' }], { duration: 250 }); }
+  if (tLeftMs === 0) { tDisp.classList.remove('final'); tStop(); tDisp.classList.add('alarm'); beep(); return; }
   tRAF = requestAnimationFrame(tTick);
 }
 function tStop() { cancelAnimationFrame(tRAF); tEnd = null; tStart.textContent = 'Start'; miniShow?.(); saveClocks(); }
@@ -668,7 +683,7 @@ function tToggle() {
   if (tEnd) { tLeftMs = Math.max(0, tEnd - Date.now()); tStop(); return; } // Pause
   if (tLeftMs === 0) tLeftMs = tTotal * 1000;
   tDisp.classList.remove('alarm');
-  tEnd = Date.now() + tLeftMs; tStart.textContent = 'Pause'; tTick(); saveClocks();
+  tLastTick = 0; tEnd = Date.now() + tLeftMs; tStart.textContent = 'Pause'; tTick(); saveClocks();
 }
 tStart.addEventListener('click', tToggle);
 document.getElementById('timerReset').addEventListener('click', () => tSet(tTotal));
