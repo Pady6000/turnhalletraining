@@ -628,8 +628,40 @@ render();
 
 // ---------- Ton / Vibration ----------
 let audioCtx;
-function unlockAudio() { audioCtx ??= new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume?.(); }
+function unlockAudio() {
+  try {
+    // iPhone: „playback“ spielt Töne auch bei Stummschalter (Safari 17+)
+    if (navigator.audioSession) navigator.audioSession.type = 'playback';
+    if (!audioCtx) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      // stummen Mini-Ton abspielen: schaltet Audio auf iOS frei
+      const b = audioCtx.createBuffer(1, 1, 22050), src = audioCtx.createBufferSource();
+      src.buffer = b; src.connect(audioCtx.destination); src.start(0);
+    }
+    if (audioCtx.state !== 'running') audioCtx.resume?.();
+  } catch {}
+}
+// Jeder Tipp in der App hält den Ton bereit (iOS pausiert Audio sonst nach dem Schließen)
+document.addEventListener('pointerdown', unlockAudio, { passive: true });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && audioCtx && audioCtx.state !== 'running') audioCtx.resume?.().catch(() => {}); });
+
+// Vibration: Android über navigator.vibrate, iPhone (iOS 18+) über den Haptik-Trick mit einem Schalter-Element
+const hapticLabel = (() => {
+  if (navigator.vibrate) return null;
+  const l = document.createElement('label'), i = document.createElement('input');
+  i.type = 'checkbox'; i.setAttribute('switch', ''); l.appendChild(i);
+  l.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;pointer-events:none';
+  l.setAttribute('aria-hidden', 'true'); document.body.appendChild(l);
+  return l;
+})();
+function haptic(pattern) {
+  if (navigator.vibrate) { navigator.vibrate(pattern); return; }
+  if (!hapticLabel) return;
+  const n = Array.isArray(pattern) ? Math.ceil(pattern.length / 2) : 1;
+  for (let k = 0; k < n; k++) setTimeout(() => hapticLabel.click(), k * 300);
+}
 function beep() {
+  if (audioCtx && audioCtx.state !== 'running') audioCtx.resume?.().catch(() => {});
   if (audioCtx) {
     [0, 0.35, 0.7].forEach(t => {
       const o = audioCtx.createOscillator(), g = audioCtx.createGain();
@@ -639,10 +671,11 @@ function beep() {
       o.start(s); o.stop(s + 0.3);
     });
   }
-  navigator.vibrate?.([300, 150, 300, 150, 300]);
+  haptic([300, 150, 300, 150, 300]);
 }
 // Leises Sekunden-Ticken + kurze Vibration für die letzten 5 Sekunden
 function tick(last) {
+  if (audioCtx && audioCtx.state !== 'running') audioCtx.resume?.().catch(() => {});
   if (audioCtx) {
     const o = audioCtx.createOscillator(), g = audioCtx.createGain(), t = audioCtx.currentTime;
     o.type = 'triangle'; o.frequency.value = last ? 1500 : 1100;
@@ -650,7 +683,7 @@ function tick(last) {
     g.gain.setValueAtTime(0.12, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
     o.start(t); o.stop(t + 0.06);
   }
-  navigator.vibrate?.(last ? 60 : 35);
+  haptic(last ? 60 : 35);
 }
 const fmtH = sec => `${Math.floor(sec / 3600)}:${String(Math.floor(sec / 60) % 60).padStart(2, '0')}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
 const fmt = sec => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
