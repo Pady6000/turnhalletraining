@@ -1,5 +1,5 @@
 // Offline-Cache. Version ändert sich bei jedem Build, damit Updates ankommen.
-const CACHE = 'turnhalle-1797707925';
+const CACHE = 'turnhalle-1797774579';
 const CORE = ['./', 'index.html', 'manifest.json', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE))); });
 self.addEventListener('activate', e => e.waitUntil(

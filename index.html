@@ -198,6 +198,10 @@ body.drag-lock .pager { overflow-x: hidden; }
 .big.final { color: var(--red); }
 .chip.up-hint { border: 1.5px solid var(--red); background: transparent; font: inherit; font-size: 13px; font-weight: 700; padding: 2px 10px; cursor: pointer; }
 .chip.up-hint .x { margin-left: 4px; opacity: .8; }
+.repeat { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 10px; font-size: 13px; color: var(--muted); flex-wrap: wrap; }
+.repeat button { border: 1.5px solid var(--line, #ddd); background: transparent; color: var(--text); border-radius: 999px; padding: 6px 12px; font-size: 14px; font-weight: 700; min-height: 36px; }
+.repeat button.sel { background: var(--text); color: var(--bg); border-color: var(--text); }
+.repeat-info { min-height: 20px; margin-top: 6px; font-size: 14px; font-weight: 700; color: var(--red); }
 
 @media (prefers-reduced-motion: reduce) { .pager { scroll-behavior: auto; } .ex { transition: none; } }
 
@@ -235,6 +239,13 @@ body.drag-lock .pager { overflow-x: hidden; }
           <span>eigene Zeit</span>
           <button class="step" data-delta="5">+5</button>
         </div>
+        <div class="repeat" aria-label="Automatisch neu starten">
+          <span>Neustart</span>
+          <button data-rep="0">Aus</button>
+          <button data-rep="5">nach 5 s</button>
+          <button data-rep="10">nach 10 s</button>
+        </div>
+        <div class="repeat-info" id="repeatInfo" aria-live="polite"></div>
         <div class="controls">
           <button class="btn primary" id="timerStart">Start</button>
           <button class="btn ghost" id="timerReset">Reset</button>
@@ -652,7 +663,7 @@ let clockMode = null; // wird unten gesetzt
 // Gespeichert werden Startzeitpunkte, beim Öffnen wird weitergerechnet.
 function saveClocks() {
   try {
-    localStorage.setItem('turnhalle.clocks', JSON.stringify({ swElapsed, swSince, tLeftMs, tEnd }));
+    localStorage.setItem('turnhalle.clocks', JSON.stringify({ swElapsed, swSince, tLeftMs, tEnd, tRestartAt }));
   } catch {}
 }
 function restoreClocks() {
@@ -662,8 +673,18 @@ function restoreClocks() {
   swElapsed = +c.swElapsed || 0; swSince = c.swSince || null;
   if (swSince) { swStart.textContent = 'Pause'; swTick(); }
   else { swStart.textContent = swElapsed ? 'Weiter' : 'Start'; swShow(); }
-  if (c.tEnd) {
-    if (c.tEnd > Date.now()) { tEnd = c.tEnd; tStart.textContent = 'Pause'; tTick(); }
+  const now = Date.now();
+  // Lief der Timer (oder wartete auf Neustart), als die App geschlossen wurde?
+  const lastEnd = c.tEnd || (c.tRestartAt ? c.tRestartAt - tRepeat * 1000 : null);
+  if (lastEnd) {
+    if (c.tEnd && c.tEnd > now) { tEnd = c.tEnd; tStart.textContent = 'Pause'; tTick(); }
+    else if (tRepeat) {
+      // Wiederholungen weiterrechnen: Zyklus = Wartezeit + Timerdauer
+      const wait = tRepeat * 1000, period = wait + tTotal * 1000, phase = (now - lastEnd) % period;
+      if (phase < wait) { tLeftMs = 0; tDisp.classList.add('alarm'); tRestartAt = now + (wait - phase); tStart.textContent = 'Stopp'; tShow(); tWait(); }
+      else { tEnd = now + (period - phase); tStart.textContent = 'Pause'; tTick(); }
+      saveClocks();
+    }
     else { tEnd = null; tLeftMs = 0; tDisp.classList.add('alarm'); tShow(); saveClocks(); } // während geschlossen abgelaufen
   } else if (c.tLeftMs != null) { tLeftMs = Math.min(+c.tLeftMs, tTotal * 1000); tShow(); }
 }
@@ -674,20 +695,51 @@ const tStart = document.getElementById('timerStart');
 const presetBtns = [...document.querySelectorAll('.presets button')];
 let tTotal = +ls.get('turnhalle.timer', 60);
 let tLeftMs = tTotal * 1000, tEnd = null, tRAF, tLastTick = 0;
+// Automatisch neu starten: 0 = aus, sonst Pause in Sekunden nach dem Ende
+let tRepeat = 0, tRestartAt = null;
+try { tRepeat = +(localStorage.getItem('turnhalle.repeat') || 0); } catch {}
+const repeatBtns = [...document.querySelectorAll('.repeat button')];
+const repeatInfo = document.getElementById('repeatInfo');
 
 function tShow() { tDisp.textContent = fmt(Math.ceil(tLeftMs / 1000)); presetBtns.forEach(b => b.classList.toggle('sel', +b.dataset.sec === tTotal)); miniShow?.(); }
-function tSet(sec) { tStop(); tTotal = Math.max(5, Math.min(3600, sec)); ls.set('turnhalle.timer', tTotal); tLeftMs = tTotal * 1000; tDisp.classList.remove('alarm', 'final'); tShow(); saveClocks(); }
+function tSet(sec) { if (tRestartAt) tCancelRepeat(); tStop(); tTotal = Math.max(5, Math.min(3600, sec)); ls.set('turnhalle.timer', tTotal); tLeftMs = tTotal * 1000; tDisp.classList.remove('alarm', 'final'); tShow(); saveClocks(); }
 function tTick() {
   tLeftMs = Math.max(0, tEnd - Date.now()); tShow();
   const secLeft = Math.ceil(tLeftMs / 1000);
   tDisp.classList.toggle('final', secLeft > 0 && secLeft <= 5);
   if (secLeft > 0 && secLeft <= 5 && secLeft !== tLastTick) { tLastTick = secLeft; tick(secLeft === 1); tDisp.animate([{ transform: 'scale(1.08)' }, { transform: 'none' }], { duration: 250 }); }
-  if (tLeftMs === 0) { tDisp.classList.remove('final'); tStop(); tDisp.classList.add('alarm'); beep(); return; }
+  if (tLeftMs === 0) {
+    tDisp.classList.remove('final'); tStop(); tDisp.classList.add('alarm'); beep();
+    if (tRepeat) { tRestartAt = Date.now() + tRepeat * 1000; tStart.textContent = 'Stopp'; tWait(); saveClocks(); }
+    return;
+  }
   tRAF = requestAnimationFrame(tTick);
 }
+// Wartezeit bis zum automatischen Neustart
+function tWait() {
+  if (!tRestartAt) return;
+  const left = tRestartAt - Date.now();
+  if (left <= 0) {
+    tRestartAt = null; repeatInfo.textContent = '';
+    tDisp.classList.remove('alarm'); tLeftMs = tTotal * 1000; tLastTick = 0;
+    tEnd = Date.now() + tLeftMs; tStart.textContent = 'Pause'; tTick(); saveClocks();
+    return;
+  }
+  repeatInfo.textContent = `Neustart in ${Math.ceil(left / 1000)} s`;
+  tRAF = requestAnimationFrame(tWait);
+}
+function tCancelRepeat() { tRestartAt = null; repeatInfo.textContent = ''; cancelAnimationFrame(tRAF); tStart.textContent = 'Start'; }
+function tRepeatShow() { repeatBtns.forEach(b => b.classList.toggle('sel', +b.dataset.rep === tRepeat)); }
+repeatBtns.forEach(b => b.addEventListener('click', () => {
+  tRepeat = +b.dataset.rep; try { localStorage.setItem('turnhalle.repeat', tRepeat); } catch {}
+  if (!tRepeat && tRestartAt) tCancelRepeat();
+  tRepeatShow(); saveClocks();
+}));
+tRepeatShow();
 function tStop() { cancelAnimationFrame(tRAF); tEnd = null; tStart.textContent = 'Start'; miniShow?.(); saveClocks(); }
 function tToggle() {
   unlockAudio();
+  if (tRestartAt) { tCancelRepeat(); saveClocks(); return; } // Stopp während der Wartezeit
   if (tEnd) { tLeftMs = Math.max(0, tEnd - Date.now()); tStop(); return; } // Pause
   if (tLeftMs === 0) tLeftMs = tTotal * 1000;
   tDisp.classList.remove('alarm');
